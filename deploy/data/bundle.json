@@ -1,0 +1,19 @@
+{
+ "created": "2026-11-28",
+ "code_version": "9b9256f",
+ "source": "Foursquare NYC check-ins (Yang et al., 2015), aggregated; NYC Open Data",
+ "files": {
+  "profiles.npz": {
+   "sha256": "4a2d72aed2c475d15271d072a84068c6b78c7ad6f0592b11a70e51693dedb2a5",
+   "bytes": 89687
+  },
+  "venues.parquet": {
+   "sha256": "965b83d998d95d74be94ccb3ca9572772d3ebb59ce53015b5a3b59a113b17ca1",
+   "bytes": 33074
+  },
+  "manhattan.geojson": {
+   "sha256": "c759018625dbed425409fa783468ff7052dd6d9285b246ed889829a361a9b074",
+   "bytes": 239520
+  }
+ }
+}
