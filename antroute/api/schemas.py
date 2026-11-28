@@ -148,6 +148,46 @@ class SolveRequest(Strict):
     solver: SolverSpec = Field(default_factory=SolverSpec)
 
 
+class DayRequest(SolveRequest):
+    """The whole day with replanning at every announcement (/day)."""
+    warm: bool = Field(True, description="warm start of replanning (pheromone of the last plan)")
+    replan_iterations: int = Field(50, ge=1, le=500)
+
+
+class ScenarioParseRequest(Strict):
+    text: str = Field(max_length=100_000, description="scenario YAML")
+
+
+class CompareRequest(Strict):
+    """The same day solved by several methods (and seeds)."""
+    instance: InstanceSpec = Field(default_factory=InstanceSpec)
+    problem: ProblemSpec = Field(default_factory=ProblemSpec)
+    methods: list[Method] = Field(min_length=1, max_length=4)
+    seeds: int = Field(1, ge=1, le=5, description="runs per method (seeds seed, seed+1, ...)")
+    seed: int = Field(1, ge=0, le=1_000_000)
+    override: AcoOverride = Field(default_factory=AcoOverride, description="for the ACS methods")
+
+    @field_validator("methods")
+    @classmethod
+    def _unique(cls, v):
+        if len(set(v)) != len(v):
+            raise ValueError("methods must be different")
+        return v
+
+
+class ExactRequest(SolveRequest):
+    """CP-SAT job: exact solution of the morning plan, compared with ACS-LS (``solver`` seed)."""
+    time_limit_s: float = Field(120, ge=10, le=300)
+
+
+class ExplainRequest(SolveRequest):
+    """One decision of an ant in iteration ``iteration`` of the run given by ``solver``."""
+    iteration: int = Field(ge=1, le=5000, description="iteration k (state at its start)")
+    prefix: list[int] = Field(default_factory=list, max_length=100,
+                              description="venues the ant has already visited, in order")
+    next: int | None = Field(None, description="the venue the route took next (marked)")
+
+
 # ------------------------------------------------------------------ responses
 
 class Venue(BaseModel):
@@ -188,6 +228,7 @@ class Visit(BaseModel):
     arrival_hhmm: str
     crowd: float
     profit: float
+    issue: str | None = Field(None, description="'closed': the venue is closed during the stay")
 
 
 class RouteSummary(BaseModel):
@@ -243,6 +284,167 @@ class SolveResponse(BaseModel):
     params: dict[str, float | int | bool | str] = Field(description="effective ACS parameters")
     history: list[float] | None = None
     trace: Trace | None = None
+
+
+class ExplainCandidate(BaseModel):
+    node: int
+    label: str
+    category: str
+    arrival: float
+    travel: float
+    stay: float
+    crowd: float
+    profit: float = Field(description="S_j at the arrival time")
+    eta: float = Field(description="profit per minute S_j / (t_ij + s_j)")
+    tau: float
+    tau_rel: float = Field(description="tau / tau0")
+    phi: float
+    phi_bin: int
+    weight: float = Field(description="tau * eta^beta * (1 + phi)^-gamma")
+    p_random: float = Field(description="probability in the proportional (random) rule")
+    p_total: float = Field(description="(1 - q0) * p_random + q0 * [largest weight]")
+    greedy_pick: bool = Field(description="largest weight: taken with probability q0")
+    chosen: bool = Field(description="the route took this venue next")
+
+
+class ExplainResponse(BaseModel):
+    iteration: int
+    step: int = Field(description="1-based number of the decision (= len(prefix) + 1)")
+    current_node: int
+    current_label: str
+    current_time: float
+    current_hhmm: str
+    q0: float
+    beta: float
+    gamma: float
+    tau0: float
+    total_weight: float
+    ends_route: bool = Field(description="no candidate: the ant walks back to the start")
+    candidates: list[ExplainCandidate]
+
+
+class ScenarioParseResponse(BaseModel):
+    name: str
+    day_type: str
+    events: list[EventSpec]
+
+
+class DayEvent(BaseModel):
+    index: int
+    type: str
+    window_start: float
+    window_end: float
+    announced: float | None = Field(description="null = known at the start of the day")
+    strength: float
+    decay_min: float
+    factor: float
+    radius_m: float
+    node: int | None
+    venue_id: str | None
+    label: str | None
+    lat: float | None = Field(description="venue position or the centre of a traffic area")
+    lon: float | None
+
+
+class DayPlan(BaseModel):
+    t: float
+    t_hhmm: str
+    kind: Literal["morning", "replan", "skipped"]
+    committed: list[int] = Field(description="venues reached before this plan, kept")
+    route: list[int] = Field(description="committed + new part")
+    new_route: list[int]
+    start_node: int | None
+    start_time: float | None
+    known_events: int
+    planner_profit: float | None
+    time_s: float
+    iterations: int
+    trace: Trace | None = None
+
+
+class DayRoute(BaseModel):
+    visits: list[Visit]
+    summary: RouteSummary
+
+
+class CrowdTimeline(BaseModel):
+    t0: float
+    step: float
+    values: list[list[float]] = Field(description="values[node - 1][k] = C at t0 + k * step")
+
+
+class DayResponse(BaseModel):
+    instance_id: str
+    method: str
+    seed: int
+    warm: bool
+    replan_iterations: int
+    start: StartPoint
+    start_time: float
+    deadline: float
+    events: list[DayEvent]
+    plans: list[DayPlan]
+    final: DayRoute = Field(description="the day as lived, with replanning (ground truth)")
+    fixed: DayRoute = Field(description="plan without event knowledge, followed unchanged")
+    baseline: DayRoute = Field(description="the same plan in a day without events")
+    event_cost: float = Field(description="baseline - final profit")
+    fixed_cost: float = Field(description="baseline - fixed profit")
+    crowd: CrowdTimeline
+    params: dict[str, float | int | bool | str]
+
+
+class CompareResult(BaseModel):
+    method: str
+    runs: int
+    profit_mean: float
+    profit_min: float
+    profit_max: float
+    gap_pct: float = Field(description="gap of the mean profit to the best method [%]")
+    avg_crowd: float
+    peak_visits: float
+    n_visits: float
+    time_s: float
+    feasible_share: float
+    visits: list[Visit] = Field(description="route of the first seed")
+    summary: RouteSummary
+
+
+class CompareResponse(BaseModel):
+    instance_id: str
+    start: StartPoint
+    seeds: int
+    best_profit: float
+    best_known: float
+    results: list[CompareResult]
+
+
+class ExactResult(BaseModel):
+    instance_id: str
+    cpsat_status: str = Field(description="OPTIMAL = proven optimum, FEASIBLE = best found in time")
+    objective: float
+    bound: float = Field(description="upper bound of the optimum (discrete CP-SAT model)")
+    feasible_continuous: bool
+    cpsat_profit: float = Field(description="CP-SAT route re-scored by evaluate.py (planner problem)")
+    acs_profit: float
+    gap_pct: float = Field(description="ACS-LS gap to the better of the two routes [%]")
+    bound_gap_pct: float = Field(description="ACS-LS gap to the upper bound [%]")
+    cpsat_time_s: float
+    acs_time_s: float
+    cpsat: DayRoute
+    acs: DayRoute
+    total_s: float
+
+
+class JobStatus(BaseModel):
+    job_id: str
+    kind: str
+    status: Literal["queued", "running", "done", "failed", "cancelled"]
+    time_limit_s: float
+    queued_s: float
+    elapsed_s: float | None = None
+    queue_position: int | None = None
+    error: str | None = None
+    result: ExactResult | None = None
 
 
 class Category(BaseModel):

@@ -1,7 +1,16 @@
 import type {
+  CompareRequest,
+  CompareResponse,
+  DayRequest,
+  DayResponse,
+  ExactRequest,
+  ExplainRequest,
+  ExplainResponse,
   InstanceRequest,
   InstanceResponse,
+  JobStatus,
   MetaResponse,
+  ScenarioParseResponse,
   SolveRequest,
   SolveResponse,
 } from "./types";
@@ -67,4 +76,15 @@ export const api = {
     request<InstanceResponse>("/instances", { method: "POST", body: JSON.stringify(body) }),
   solve: (body: SolveRequest) =>
     request<SolveResponse>("/solve", { method: "POST", body: JSON.stringify(body) }),
+  day: (body: DayRequest) => request<DayResponse>("/day", { method: "POST", body: JSON.stringify(body) }),
+  parseScenario: (text: string) =>
+    request<ScenarioParseResponse>("/scenario/parse", { method: "POST", body: JSON.stringify({ text }) }),
+  compare: (body: CompareRequest) =>
+    request<CompareResponse>("/compare", { method: "POST", body: JSON.stringify(body) }),
+  submitExact: (body: ExactRequest) =>
+    request<JobStatus>("/jobs/exact", { method: "POST", body: JSON.stringify(body) }),
+  job: (id: string) => request<JobStatus>(`/jobs/${id}`),
+  cancelJob: (id: string) => request<JobStatus>(`/jobs/${id}`, { method: "DELETE" }),
+  explain: (body: ExplainRequest) =>
+    request<ExplainResponse>("/explain", { method: "POST", body: JSON.stringify(body) }),
 };

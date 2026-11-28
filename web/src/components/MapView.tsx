@@ -1,97 +1,59 @@
 import type { PickingInfo } from "@deck.gl/core";
 import { GeoJsonLayer, PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
-import { MapboxOverlay } from "@deck.gl/mapbox";
-import maplibregl from "maplibre-gl";
-import { useEffect, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import type { GeoJSON, StartPoint, Venue, Visit } from "../api/types";
 import { crowdColor, hhmm, num } from "../lib/format";
+import type { EventType } from "../lib/scenario";
+import { DeckMap, type Pos, pos, STRAIGHT_LINES_NOTE } from "./DeckMap";
+import { type EventMarker, eventLayers } from "./eventLayers";
 
-// Vector style without an API key; override with VITE_MAP_STYLE (docs/12-ui.md 12.4).
-const MAP_STYLE: string =
-  import.meta.env.VITE_MAP_STYLE ?? "https://tiles.openfreemap.org/styles/positron";
+export const ROUTE_COLOR: [number, number, number] = [37, 99, 235];
 
-const ROUTE_COLOR: [number, number, number] = [37, 99, 235];
+export interface PlaceTarget {
+  venue_id?: string; // venue events: the clicked venue
+  lat: number;
+  lon: number;
+}
 
 interface Props {
   venues: Venue[];
-  start: StartPoint | null;
+  start: StartPoint | null; // current start point (settings): the black marker
+  routeStart: StartPoint | null; // start point of the shown route (may be an older one)
   visits: Visit[];
   selected: number | null;
   picking: boolean;
+  placing: EventType | null;
+  events: EventMarker[];
   manhattan?: GeoJSON | null;
   onSelect: (node: number | null) => void;
   onPickStart: (lat: number, lon: number) => void;
+  onPlace: (target: PlaceTarget) => void;
 }
 
-type Pos = [number, number];
-const pos = (p: { lat: number; lon: number }): Pos => [p.lon, p.lat];
+/** Plan view map: venues, route coloured by crowd, start point, events; custom start and event
+ * placement by clicking. */
+export function MapView(props: Props) {
+  const { venues, start, routeStart, visits, selected, picking, placing, events, manhattan } = props;
+  const { onSelect, onPickStart, onPlace } = props;
+  const venuePick = placing !== null && placing !== "traffic"; // click a venue
+  const areaPick = picking || placing === "traffic"; // click anywhere
 
-export function MapView({
-  venues,
-  start,
-  visits,
-  selected,
-  picking,
-  manhattan,
-  onSelect,
-  onPickStart,
-}: Props) {
-  const container = useRef<HTMLDivElement | null>(null);
-  const map = useRef<maplibregl.Map | null>(null);
-  const overlay = useRef<MapboxOverlay | null>(null);
-
-  // create the map once
-  useEffect(() => {
-    if (!container.current) return;
-    const m = new maplibregl.Map({
-      container: container.current,
-      style: MAP_STYLE,
-      center: [-73.975, 40.758],
-      zoom: 12.2,
-      attributionControl: { compact: true },
-    });
-    m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    const o = new MapboxOverlay({ interleaved: false, layers: [] });
-    m.addControl(o);
-    map.current = m;
-    overlay.current = o;
-    return () => {
-      m.remove();
-      map.current = null;
-      overlay.current = null;
-    };
-  }, []);
-
-  // layers and handlers
-  useEffect(() => {
-    const o = overlay.current;
-    if (!o) return;
+  const layers = useMemo(() => {
     const onRoute = new Set(visits.map((v) => v.node));
-    const routePath: Pos[] = start
-      ? [pos(start), ...visits.map(pos), pos(start)]
-      : visits.map(pos);
-
-    const layers = [
-      manhattan &&
-        new GeoJsonLayer({
-          id: "manhattan",
-          data: manhattan as never,
-          stroked: true,
-          filled: picking,
-          getFillColor: [37, 99, 235, 18],
-          getLineColor: [120, 113, 108, 140],
-          lineWidthUnits: "pixels",
-          getLineWidth: 1,
-        }),
+    const from = routeStart ?? start;
+    const routePath: Pos[] = from ? [pos(from), ...visits.map(pos), pos(from)] : visits.map(pos);
+    return [
+      manhattan && manhattanLayer(manhattan, areaPick),
+      ...eventLayers(events),
       new ScatterplotLayer<Venue>({
         id: "venues",
         data: venues.filter((v) => !onRoute.has(v.node)),
         getPosition: pos,
         radiusUnits: "pixels",
-        getRadius: (v) => 3 + 4 * v.w,
-        getFillColor: (v) => (v.node === selected ? [28, 25, 23, 255] : [120, 113, 108, 150]),
-        pickable: !picking,
-        updateTriggers: { getFillColor: selected },
+        getRadius: (v) => (venuePick ? 5 + 4 * v.w : 3 + 4 * v.w),
+        getFillColor: (v) => (v.node === selected ? [28, 25, 23, 255] : [120, 113, 108, venuePick ? 220 : 150]),
+        pickable: !areaPick,
+        updateTriggers: { getFillColor: [selected, venuePick], getRadius: venuePick },
       }),
       new PathLayer<{ path: Pos[] }>({
         id: "route",
@@ -114,7 +76,7 @@ export function MapView({
         lineWidthUnits: "pixels",
         getLineWidth: (v) => (v.node === selected ? 3 : 2),
         getLineColor: (v) => (v.node === selected ? [28, 25, 23] : [255, 255, 255]),
-        pickable: !picking,
+        pickable: !areaPick,
         updateTriggers: { getRadius: selected, getLineWidth: selected, getLineColor: selected },
       }),
       new TextLayer<Visit>({
@@ -128,78 +90,100 @@ export function MapView({
         getTextAnchor: "middle",
         getAlignmentBaseline: "center",
       }),
-      start &&
-        new ScatterplotLayer<StartPoint>({
-          id: "start",
-          data: [start],
-          getPosition: pos,
-          radiusUnits: "pixels",
-          getRadius: 9,
-          getFillColor: [28, 25, 23],
-          stroked: true,
-          lineWidthUnits: "pixels",
-          getLineWidth: 3,
-          getLineColor: [255, 255, 255],
-        }),
-    ].filter(Boolean);
+      start && startLayer(start),
+    ];
+  }, [venues, start, routeStart, visits, selected, areaPick, venuePick, events, manhattan]);
 
-    o.setProps({
-      layers,
-      onClick: (info: PickingInfo) => {
-        if (picking) {
-          if (info.coordinate) onPickStart(info.coordinate[1], info.coordinate[0]);
-          return;
-        }
-        const obj = info.object as Venue | Visit | undefined;
-        onSelect(obj ? obj.node : null);
-      },
-      getCursor: ({ isHovering }: { isHovering: boolean }) =>
-        picking ? "crosshair" : isHovering ? "pointer" : "grab",
-      getTooltip: ({ object, layer }: PickingInfo) => {
-        if (!object || !layer) return null;
-        if (layer.id === "visits") {
-          const v = object as Visit;
-          return {
-            text: `${v.label}\n${hhmm(v.arrival)}–${hhmm(v.depart)}\ntłok ${num(v.crowd, 2)}, zysk ${num(v.profit)}`,
-          };
-        }
-        if (layer.id === "venues") {
-          const v = object as Venue;
-          return { text: `${v.label}\nwaga w = ${num(v.w, 2)}, pobyt ${v.stay_min} min` };
-        }
-        return null;
-      },
-    });
-  }, [venues, start, visits, selected, picking, manhattan, onSelect, onPickStart]);
-
-  // zoom to a new route
-  useEffect(() => {
-    const m = map.current;
-    if (!m || visits.length === 0) return;
-    const pts = [...visits.map(pos), ...(start ? [pos(start)] : [])];
-    const lons = pts.map((p) => p[0]);
-    const lats = pts.map((p) => p[1]);
-    m.fitBounds(
-      [
-        [Math.min(...lons), Math.min(...lats)],
-        [Math.max(...lons), Math.max(...lats)],
-      ],
-      { padding: 60, maxZoom: 15, duration: 600 },
-    );
-    // only when the route changes, not when the selection changes
-  }, [visits]);
+  const onClick = useCallback(
+    (info: PickingInfo) => {
+      const [lon, lat] = info.coordinate ?? [];
+      if (picking) {
+        if (lat !== undefined) onPickStart(lat, lon);
+        return;
+      }
+      if (placing === "traffic") {
+        if (lat !== undefined) onPlace({ lat, lon });
+        return;
+      }
+      const obj = info.object as Venue | Visit | undefined;
+      if (placing) {
+        if (obj?.venue_id) onPlace({ venue_id: obj.venue_id, lat: obj.lat, lon: obj.lon });
+        return; // a click next to a venue keeps the placing mode
+      }
+      onSelect(obj ? obj.node : null);
+    },
+    [picking, placing, onPickStart, onPlace, onSelect],
+  );
+  const getCursor = useCallback(
+    ({ isHovering }: { isHovering: boolean }) => (areaPick ? "crosshair" : isHovering ? "pointer" : "grab"),
+    [areaPick],
+  );
+  // zoom only when the route changes, not when the selection or the start point changes
+  const fitTo = useMemo(
+    () => (visits.length ? [...visits.map(pos), ...(routeStart ? [pos(routeStart)] : [])] : null),
+    [visits],
+  );
+  const banner = picking
+    ? "Kliknij na mapie punkt startu (na Manhattanie)"
+    : placing === "traffic"
+      ? "Kliknij środek obszaru utrudnienia w ruchu"
+      : placing
+        ? "Kliknij miejsce (punkt na mapie), którego dotyczy zdarzenie"
+        : null;
 
   return (
-    <div className="relative h-full w-full">
-      <div ref={container} className="h-full w-full" />
-      {picking && (
+    <DeckMap layers={layers} onClick={onClick} getCursor={getCursor} getTooltip={tooltip} fitTo={fitTo}>
+      {banner && (
         <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded bg-blue-600 px-3 py-1 text-sm text-white shadow">
-          Kliknij na mapie punkt startu (na Manhattanie)
+          {banner}
         </div>
       )}
       <CrowdLegend />
-    </div>
+    </DeckMap>
   );
+}
+
+function tooltip({ object, layer }: PickingInfo) {
+  if (!object || !layer) return null;
+  if (layer.id === "visits") {
+    const v = object as Visit;
+    return {
+      text: `${v.label}\n${hhmm(v.arrival)}–${hhmm(v.depart)}\ntłok ${num(v.crowd, 2)}, zysk ${num(v.profit)}`,
+    };
+  }
+  if (layer.id === "venues") {
+    const v = object as Venue;
+    return { text: `${v.label}\nwaga w = ${num(v.w, 2)}, pobyt ${v.stay_min} min` };
+  }
+  return null;
+}
+
+export function manhattanLayer(manhattan: GeoJSON, filled = false) {
+  return new GeoJsonLayer({
+    id: "manhattan",
+    data: manhattan as never,
+    stroked: true,
+    filled,
+    getFillColor: [37, 99, 235, 18],
+    getLineColor: [120, 113, 108, 140],
+    lineWidthUnits: "pixels",
+    getLineWidth: 1,
+  });
+}
+
+export function startLayer(start: StartPoint) {
+  return new ScatterplotLayer<StartPoint>({
+    id: "start",
+    data: [start],
+    getPosition: pos,
+    radiusUnits: "pixels",
+    getRadius: 9,
+    getFillColor: [28, 25, 23],
+    stroked: true,
+    lineWidthUnits: "pixels",
+    getLineWidth: 3,
+    getLineColor: [255, 255, 255],
+  });
 }
 
 function CrowdLegend() {
@@ -215,6 +199,7 @@ function CrowdLegend() {
         <span>0,5</span>
         <span>1</span>
       </div>
+      <div className="mt-1 w-40 text-[10px] leading-tight text-stone-500">{STRAIGHT_LINES_NOTE}</div>
     </div>
   );
 }

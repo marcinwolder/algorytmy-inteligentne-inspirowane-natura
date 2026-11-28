@@ -10,6 +10,10 @@ interface Props {
   endTime: number; // return to the start point
   selected: number | null;
   onSelect: (node: number | null) => void;
+  /** optional (Day view): common right edge of several timelines, clock cursor, announcements */
+  rangeEnd?: number;
+  cursor?: number;
+  marks?: number[];
 }
 
 const H = 92;
@@ -18,10 +22,10 @@ const BAR_H = 40;
 const PAD = 14;
 
 /** Route timeline as in E9: one tile per visit, width = stay, colour = crowd at arrival. */
-export function Timeline({ visits, startTime, deadline, endTime, selected, onSelect }: Props) {
+export function Timeline({ visits, startTime, deadline, endTime, selected, onSelect, rangeEnd, cursor, marks }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const width = useWidth(ref);
-  const t1 = Math.max(deadline, endTime);
+  const t1 = Math.max(deadline, endTime, rangeEnd ?? 0);
   const s = timeScale(startTime, t1, PAD, Math.max(width - PAD, PAD + 1));
 
   return (
@@ -66,9 +70,15 @@ export function Timeline({ visits, startTime, deadline, endTime, selected, onSel
                   height={BAR_H}
                   rx={4}
                   fill={rgbCss(fill)}
-                  stroke={isSel ? "#1c1917" : "#ffffff"}
-                  strokeWidth={isSel ? 2.5 : 1}
+                  stroke={v.issue ? "#b91c1c" : isSel ? "#1c1917" : "#ffffff"}
+                  strokeWidth={v.issue ? 3 : isSel ? 2.5 : 1}
+                  strokeDasharray={v.issue ? "4 2" : undefined}
                 />
+                {v.issue && (
+                  <text x={x + w / 2} y={BAR_Y - 3} fontSize={11} fontWeight={700} textAnchor="middle" fill="#b91c1c">
+                    zamknięte!
+                  </text>
+                )}
                 {w > 34 && (
                   <text
                     x={x + w / 2}
@@ -82,7 +92,7 @@ export function Timeline({ visits, startTime, deadline, endTime, selected, onSel
                   </text>
                 )}
                 <title>
-                  {`${i + 1}. ${v.label}\n${hhmm(v.arrival)}–${hhmm(v.depart)}\ntłok ${num(v.crowd, 2)}, zysk ${num(v.profit)}`}
+                  {`${i + 1}. ${v.label}\n${hhmm(v.arrival)}–${hhmm(v.depart)}\ntłok ${num(v.crowd, 2)}, zysk ${num(v.profit)}${v.issue ? "\nmiejsce zamknięte w czasie wizyty" : ""}`}
                 </title>
               </g>
             );
@@ -96,6 +106,15 @@ export function Timeline({ visits, startTime, deadline, endTime, selected, onSel
           <circle cx={s.x(endTime)} cy={BAR_Y + BAR_H / 2} r={5} fill="#1c1917">
             <title>powrót {hhmm(endTime)}</title>
           </circle>
+
+          {(marks ?? []).map((t) => (
+            <line key={`m${t}`} x1={s.x(t)} x2={s.x(t)} y1={18} y2={BAR_Y + BAR_H + 4} stroke="#7e22ce" strokeWidth={2} strokeDasharray="2 2">
+              <title>ogłoszenie zdarzenia {hhmm(t)}</title>
+            </line>
+          ))}
+          {cursor !== undefined && (
+            <line x1={s.x(cursor)} x2={s.x(cursor)} y1={16} y2={H - 2} stroke="#2563eb" strokeWidth={2} pointerEvents="none" />
+          )}
         </svg>
       )}
     </div>

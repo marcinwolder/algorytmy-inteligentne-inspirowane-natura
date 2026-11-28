@@ -84,6 +84,34 @@ export interface SolveRequest {
   solver: SolverSpec;
 }
 
+export interface DayRequest extends SolveRequest {
+  warm: boolean; // warm start of replanning
+  replan_iterations: number;
+}
+
+export interface ScenarioParseRequest {
+  text: string; // scenario YAML
+}
+
+export interface CompareRequest {
+  instance: InstanceSpec;
+  problem: ProblemSpec;
+  methods: Method[]; // 1-4, different
+  seeds: number; // runs per method, 1-5
+  seed: number;
+  override: AcoOverride;
+}
+
+export interface ExactRequest extends SolveRequest {
+  time_limit_s: number; // 10-300
+}
+
+export interface ExplainRequest extends SolveRequest {
+  iteration: number; // state at the start of this iteration
+  prefix?: number[]; // venues already visited, in order
+  next?: number | null; // the venue the route took next (marked as chosen)
+}
+
 // ------------------------------------------------------------------ responses
 
 export interface Venue {
@@ -124,6 +152,7 @@ export interface Visit {
   arrival_hhmm: string;
   crowd: number;
   profit: number;
+  issue?: string | null; // "closed": the venue is closed during the stay
 }
 
 export interface RouteSummary {
@@ -180,6 +209,167 @@ export interface SolveResponse {
   // absent from the JSON when null (response_model_exclude_none)
   history?: number[] | null;
   trace?: Trace | null;
+}
+
+export interface ExplainCandidate {
+  node: number;
+  label: string;
+  category: string;
+  arrival: number;
+  travel: number;
+  stay: number;
+  crowd: number;
+  profit: number; // S_j at the arrival time
+  eta: number; // profit per minute
+  tau: number;
+  tau_rel: number; // tau / tau0
+  phi: number;
+  phi_bin: number;
+  weight: number; // tau * eta^beta * (1 + phi)^-gamma
+  p_random: number; // probability in the proportional rule
+  p_total: number; // (1 - q0) * p_random + q0 * [largest weight]
+  greedy_pick: boolean;
+  chosen: boolean;
+}
+
+export interface ExplainResponse {
+  iteration: number;
+  step: number;
+  current_node: number;
+  current_label: string;
+  current_time: number;
+  current_hhmm: string;
+  q0: number;
+  beta: number;
+  gamma: number;
+  tau0: number;
+  total_weight: number;
+  ends_route: boolean;
+  candidates: ExplainCandidate[];
+}
+
+export interface ScenarioParseResponse {
+  name: string;
+  day_type: string;
+  events: EventSpec[];
+}
+
+export interface DayEvent {
+  index: number;
+  type: EventSpec["type"];
+  window_start: number;
+  window_end: number;
+  announced: number | null; // null = known at the start of the day
+  strength: number;
+  decay_min: number;
+  factor: number;
+  radius_m: number;
+  node: number | null;
+  venue_id: string | null;
+  label: string | null;
+  lat: number | null; // venue or centre of a traffic area
+  lon: number | null;
+}
+
+export interface DayPlan {
+  t: number;
+  t_hhmm: string;
+  kind: "morning" | "replan" | "skipped";
+  committed: number[]; // venues reached before this plan, kept
+  route: number[]; // committed + new part
+  new_route: number[];
+  start_node: number | null;
+  start_time: number | null;
+  known_events: number;
+  planner_profit: number | null;
+  time_s: number;
+  iterations: number;
+  trace?: Trace | null;
+}
+
+export interface DayRoute {
+  visits: Visit[];
+  summary: RouteSummary;
+}
+
+export interface CrowdTimeline {
+  t0: number;
+  step: number;
+  values: number[][]; // values[node - 1][k] = C at t0 + k * step
+}
+
+export interface DayResponse {
+  instance_id: string;
+  method: string;
+  seed: number;
+  warm: boolean;
+  replan_iterations: number;
+  start: StartPoint;
+  start_time: number;
+  deadline: number;
+  events: DayEvent[];
+  plans: DayPlan[];
+  final: DayRoute; // the day as lived, with replanning
+  fixed: DayRoute; // plan without event knowledge, followed unchanged
+  baseline: DayRoute; // the same plan in a day without events
+  event_cost: number;
+  fixed_cost: number;
+  crowd: CrowdTimeline;
+  params: Record<string, number | boolean | string>;
+}
+
+export interface CompareResult {
+  method: string;
+  runs: number;
+  profit_mean: number;
+  profit_min: number;
+  profit_max: number;
+  gap_pct: number; // gap of the mean profit to the best method [%]
+  avg_crowd: number;
+  peak_visits: number;
+  n_visits: number;
+  time_s: number;
+  feasible_share: number;
+  visits: Visit[]; // route of the first seed
+  summary: RouteSummary;
+}
+
+export interface CompareResponse {
+  instance_id: string;
+  start: StartPoint;
+  seeds: number;
+  best_profit: number;
+  best_known: number;
+  results: CompareResult[];
+}
+
+export interface ExactResult {
+  instance_id: string;
+  cpsat_status: string; // OPTIMAL = proven optimum, FEASIBLE = best found in the time limit
+  objective: number;
+  bound: number;
+  feasible_continuous: boolean;
+  cpsat_profit: number;
+  acs_profit: number;
+  gap_pct: number;
+  bound_gap_pct: number;
+  cpsat_time_s: number;
+  acs_time_s: number;
+  cpsat: DayRoute;
+  acs: DayRoute;
+  total_s: number;
+}
+
+export interface JobStatus {
+  job_id: string;
+  kind: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  time_limit_s: number;
+  queued_s: number;
+  elapsed_s?: number | null;
+  queue_position?: number | null;
+  error?: string | null;
+  result?: ExactResult | null;
 }
 
 export interface Category {

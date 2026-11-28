@@ -218,25 +218,79 @@ def instance_payload(req: dict) -> dict:
             "seed": int(req["seed"]), "start": _start_point(inst), "venues": venues}
 
 
+def _acs_params(sspec: dict, replan_iterations: int | None = None) -> dict:
+    from antroute.solvers.aco import aco_params
+
+    override = {k: v for k, v in (sspec.get("override") or {}).items() if v is not None}
+    try:
+        params = aco_params(get_cfg(), sspec["method"], override)
+    except ValueError as e:
+        raise InputError(str(e)) from e
+    params["time_limit_s"] = min(float(params["time_limit_s"]), API_TIME_LIMIT_S)
+    if replan_iterations is not None:
+        params["replan_iterations"] = int(replan_iterations)
+    return params
+
+
+def route_payload(truth, inst, route: list[int], *, planner_profit: float, time_s: float,
+                  iterations: int, unknown: int, flag_issues: bool = False) -> dict:
+    """Visits and summary of ``route`` scored on the ground truth (one evaluate_route call).
+
+    ``flag_issues`` marks visits at a venue that is closed during the stay (plan followed blind).
+    """
+    from antroute.model.evaluate import evaluate_route, is_open
+
+    rep = evaluate_route(truth, route)
+    theta = float(get_cfg()["aco"]["theta"])
+    visits = []
+    for row in rep.rows:
+        j = row["node"]
+        v = {"node": j, "venue_id": row["venue_id"],
+             "label": venue_label(row["category"], j), "category": row["category"],
+             "lat": float(inst.lat[j]), "lon": float(inst.lon[j]),
+             "arrival": round(row["arrival"], 3),
+             "depart": round(row["arrival"] + row["stay"], 3),
+             "arrival_hhmm": fmt_hhmm(row["arrival"]),
+             "crowd": round(row["crowd"], 4), "profit": round(row["profit"], 6)}
+        if flag_issues and not is_open(truth.prof, truth.cat, truth.closure, truth.anchor,
+                                       truth.thr, j, row["arrival"],
+                                       row["arrival"] + row["stay"]):
+            v["issue"] = "closed"
+        visits.append(v)
+    summary = {
+        "profit": round(rep.profit, 6), "planner_profit": round(float(planner_profit), 6),
+        "feasible": bool(rep.feasible), "violation": rep.violation, "n_visits": len(visits),
+        "avg_crowd": round(rep.avg_crowd, 4),
+        "peak_visits": int(sum(v["crowd"] > theta for v in visits)),
+        "budget_used": round(rep.budget_use, 4), "end_time": round(rep.end_time, 3),
+        "end_hhmm": fmt_hhmm(rep.end_time), "time_s": round(float(time_s), 4),
+        "iterations": int(iterations), "events_unknown_to_planner": int(unknown),
+    }
+    return {"visits": visits, "summary": summary}
+
+
+def _run_instance_id(req: dict, problem, inst) -> str:
+    start = _start_key(req["instance"]["start"])
+    include = tuple(sorted(problem.scenario.venue_ids())) if problem.scenario else ()
+    return instance_id(inst.n, start, int(req["instance"]["seed"]), include)
+
+
 def solve(req: dict) -> dict:
     """One run of one method on the morning plan (events known at the start time).
 
     The route is scored on the ground truth (all events of the scenario); events announced later
-    are counted in ``events_unknown_to_planner``. Replanning is /day (phase F4).
+    are counted in ``events_unknown_to_planner``. Replanning during the day is :func:`day`.
     """
-    from antroute.model.evaluate import evaluate_route
-    from antroute.solvers.aco import aco_params, acs
+    from antroute.api.trace import TraceRecorder
+    from antroute.solvers.aco import acs
     from antroute.solvers.greedy import greedy
     from antroute.solvers.random_route import random_route
-
-    from antroute.api.trace import TraceRecorder
 
     problem, inst = build_problem(req)
     planner = problem.with_events(problem.start_time)
     truth = problem.with_events(None)
     sspec = req["solver"]
     method, seed, record = sspec["method"], int(sspec["seed"]), sspec["record"]
-    cfg = get_cfg()
 
     params: dict = {}
     trace = history = None
@@ -245,12 +299,7 @@ def solve(req: dict) -> dict:
     elif method == "greedy":
         res = greedy(planner)
     else:
-        override = {k: v for k, v in (sspec.get("override") or {}).items() if v is not None}
-        try:
-            params = aco_params(cfg, method, override)
-        except ValueError as e:
-            raise InputError(str(e)) from e
-        params["time_limit_s"] = min(float(params["time_limit_s"]), API_TIME_LIMIT_S)
+        params = _acs_params(sspec)
         recorder = TraceRecorder(params["bin_minutes"]) if record == "full" else None
         res = acs(planner, params, seed=seed, trace=recorder)
         if recorder is not None:
@@ -258,43 +307,350 @@ def solve(req: dict) -> dict:
         elif record == "summary":
             history = [round(float(h), 6) for h in res.history]
 
-    rep = evaluate_route(truth, res.route)
-    theta = float(cfg["aco"]["theta"])
-    visits = []
-    for row in rep.rows:
-        j = row["node"]
-        visits.append({"node": j, "venue_id": row["venue_id"],
-                       "label": venue_label(row["category"], j), "category": row["category"],
-                       "lat": float(inst.lat[j]), "lon": float(inst.lon[j]),
-                       "arrival": round(row["arrival"], 3),
-                       "depart": round(row["arrival"] + row["stay"], 3),
-                       "arrival_hhmm": fmt_hhmm(row["arrival"]),
-                       "crowd": round(row["crowd"], 4), "profit": round(row["profit"], 6)})
     n_truth = len(problem.scenario.known(None)) if problem.scenario else 0
     n_planner = len(problem.scenario.known(problem.start_time)) if problem.scenario else 0
-    summary = {
-        "profit": round(rep.profit, 6), "planner_profit": round(float(res.profit), 6),
-        "feasible": bool(rep.feasible), "violation": rep.violation, "n_visits": len(visits),
-        "avg_crowd": round(rep.avg_crowd, 4),
-        "peak_visits": int(sum(v["crowd"] > theta for v in visits)),
-        "budget_used": round(rep.budget_use, 4), "end_time": round(rep.end_time, 3),
-        "end_hhmm": fmt_hhmm(rep.end_time), "time_s": round(float(res.time_s), 4),
-        "iterations": int(res.iterations), "events_unknown_to_planner": n_truth - n_planner,
-    }
-    start = _start_key(req["instance"]["start"])
-    include = tuple(sorted(problem.scenario.venue_ids())) if problem.scenario else ()
+    out = route_payload(truth, inst, res.route, planner_profit=res.profit, time_s=res.time_s,
+                        iterations=res.iterations, unknown=n_truth - n_planner)
     return {
-        "instance_id": instance_id(inst.n, start, int(req["instance"]["seed"]), include),
-        "method": method, "seed": seed, "start": _start_point(inst), "visits": visits,
-        "summary": summary, "params": {k: _plain(params[k]) for k in EXPOSED_PARAMS if k in params},
+        "instance_id": _run_instance_id(req, problem, inst),
+        "method": method, "seed": seed, "start": _start_point(inst), **out,
+        "params": {k: _plain(params[k]) for k in EXPOSED_PARAMS if k in params},
         "history": history, "trace": trace,
     }
+
+
+# ------------------------------------------------------------------ a day with replanning (F4)
+
+CROWD_STEP_MIN = 10.0
+
+
+def _make_solve(method: str, seed: int, params: dict, record: str, calls: list):
+    """solve(problem, state, first) for plan_day; every call is appended to ``calls`` as
+    (result, recorder or None), in the order of the plans."""
+    from antroute.api.trace import TraceRecorder
+    from antroute.solvers.aco import acs
+    from antroute.solvers.greedy import greedy
+    from antroute.solvers.random_route import random_route
+
+    def solve(p, state, first):
+        if method == "random":
+            res = random_route(p, seed)
+            calls.append((res, None))
+            return res, None
+        if method == "greedy":
+            res = greedy(p)
+            calls.append((res, None))
+            return res, None
+        kw = {}
+        if not first:
+            kw["iterations"] = params["replan_iterations"]
+            if state is not None:
+                kw["tau"], kw["phi_ants"] = state.tau, state.phi_ants
+        rec = TraceRecorder(params["bin_minutes"]) if record == "full" else None
+        res = acs(p, params, seed=seed, trace=rec, **kw)
+        calls.append((res, rec))
+        return res, res
+
+    return solve
+
+
+def _event_payload(problem, inst) -> list[dict]:
+    out = []
+    for i, e in enumerate(problem.scenario.events if problem.scenario else []):
+        d = {"index": i, "type": e.type, "window_start": float(e.window[0]),
+             "window_end": float(e.window[1]),
+             "announced": None if e.announced is None else float(e.announced),
+             "strength": float(e.strength), "decay_min": float(e.decay_min),
+             "factor": float(e.factor), "radius_m": float(e.radius_m),
+             "node": None, "venue_id": None, "label": None, "lat": None, "lon": None}
+        if e.node is not None:
+            j = int(e.node)
+            d.update(node=j, venue_id=inst.venue_ids[j], lat=float(inst.lat[j]),
+                     lon=float(inst.lon[j]), label=venue_label(inst.categories[inst.cat[j]], j))
+        elif e.center is not None:
+            d.update(lat=float(e.center[0]), lon=float(e.center[1]))
+        out.append(d)
+    return out
+
+
+def crowd_timeline(truth, t_from: float, t_to: float, step: float = CROWD_STEP_MIN) -> dict:
+    """C_i(t) on the ground truth for every venue, every ``step`` minutes (docs 12.8)."""
+    from antroute.model.evaluate import crowd_value
+
+    times = np.arange(t_from, t_to + 1e-9, step)
+    values = [[round(float(crowd_value(truth.prof, truth.cat, truth.surge, truth.anchor, j, t)), 3)
+               for t in times] for j in range(1, truth.n + 1)]
+    return {"t0": float(t_from), "step": float(step), "values": values}
+
+
+def day(req: dict) -> dict:
+    """The whole day with replanning at every announcement (plan_day, docs 4.5, 12.5).
+
+    Returns the plans, the final route, the plan made without any event knowledge and followed
+    unchanged ("fixed", as in E10-E12), the same route without events (cost reference) and the
+    true crowd of every venue over the day.
+    """
+    from antroute.solvers.replan import plan_day
+
+    problem, inst = build_problem(req)
+    truth = problem.with_events(None)
+    sspec = req["solver"]
+    method, seed, record = sspec["method"], int(sspec["seed"]), sspec["record"]
+    params = {} if method in ("random", "greedy") else _acs_params(sspec, req["replan_iterations"])
+    warm = bool(req["warm"])
+
+    calls: list = []
+    result = plan_day(problem, _make_solve(method, seed, params, record, calls), warm=warm)
+    plans_out = []
+    ci = 0
+    for k, pl in enumerate(result.plans):
+        known = len(problem.scenario.known(pl["t"])) if problem.scenario else 0
+        base = {"t": float(pl["t"]), "t_hhmm": fmt_hhmm(pl["t"]), "committed": list(pl["committed"]),
+                "known_events": known}
+        if pl["result"] is None:
+            plans_out.append({**base, "kind": "skipped", "route": list(pl["committed"]),
+                              "new_route": [], "start_node": None, "start_time": None,
+                              "planner_profit": None, "time_s": 0.0, "iterations": 0,
+                              "trace": None})
+            continue
+        res, rec = calls[ci]
+        ci += 1
+        plans_out.append({
+            **base, "kind": "morning" if k == 0 else "replan",
+            "route": list(pl["committed"]) + list(res.route), "new_route": list(res.route),
+            "start_node": int(pl.get("start_node", problem.start_node)),
+            "start_time": float(pl.get("start_time", problem.start_time)),
+            "planner_profit": round(float(res.profit), 6), "time_s": round(float(res.time_s), 4),
+            "iterations": int(res.iterations),
+            "trace": rec.result(res) if rec is not None else None,
+        })
+
+    # the plan without any event knowledge, followed unchanged (E10-E12 'fixed')
+    blind = problem.replace(scenario=None).with_events(None)
+    blind_calls: list = []
+    blind_day = plan_day(blind, _make_solve(method, seed, params, "none", blind_calls))
+    blind_res = blind_calls[0][0]
+    n_events = len(problem.scenario.events) if problem.scenario else 0
+    baseline = route_payload(blind, inst, blind_day.route, planner_profit=blind_res.profit,
+                             time_s=blind_res.time_s, iterations=blind_res.iterations, unknown=0)
+    fixed = route_payload(truth, inst, blind_day.route, planner_profit=blind_res.profit,
+                          time_s=blind_res.time_s, iterations=blind_res.iterations,
+                          unknown=n_events, flag_issues=True)
+    # what the planner expected for the whole route at the last replanning
+    from antroute.model.evaluate import evaluate_route
+
+    last_t = max(p["t"] for p in plans_out if p["kind"] != "skipped")
+    expected = evaluate_route(problem.with_events(last_t), result.route).profit
+    final = route_payload(truth, inst, result.route, planner_profit=expected,
+                          time_s=result.time_s,
+                          iterations=sum(p["iterations"] for p in plans_out), unknown=0,
+                          flag_issues=True)
+    return {
+        "instance_id": _run_instance_id(req, problem, inst), "method": method, "seed": seed,
+        "warm": warm, "replan_iterations": int(params.get("replan_iterations", 0)),
+        "start": _start_point(inst), "start_time": float(problem.start_time),
+        "deadline": float(problem.deadline), "events": _event_payload(problem, inst),
+        "plans": plans_out, "final": final, "fixed": fixed, "baseline": baseline,
+        "event_cost": round(baseline["summary"]["profit"] - final["summary"]["profit"], 6),
+        "fixed_cost": round(baseline["summary"]["profit"] - fixed["summary"]["profit"], 6),
+        "crowd": crowd_timeline(truth, problem.start_time, problem.deadline),
+        "params": {k: _plain(params[k]) for k in EXPOSED_PARAMS if k in params},
+    }
+
+
+def scenario_parse(req: dict) -> dict:
+    """YAML text of a scenario (same format as antroute/scenario/examples) -> events for the UI."""
+    import yaml
+
+    from antroute.scenario.events import load_scenario
+
+    try:
+        raw = yaml.safe_load(req["text"]) or {}
+    except yaml.YAMLError as e:
+        raise InputError(f"YAML: {e}") from e
+    if not isinstance(raw, dict):
+        raise InputError("YAML: expected a mapping with 'events'")
+    try:
+        load_scenario(raw)                      # the same validation as the experiments
+    except (ValueError, TypeError) as e:
+        raise InputError(f"scenario: {e}") from e
+    events = []
+    for e in raw.get("events") or []:
+        d = dict(e)
+        d["window"] = [_hhmm_text(x) for x in d["window"]]
+        if "announced" in d and d["announced"] is not None:
+            d["announced"] = _hhmm_text(d["announced"])
+        events.append(d)
+    return {"name": str(raw.get("name", "scenariusz")),
+            "day_type": raw.get("day_type", "weekday"), "events": events}
+
+
+def _hhmm_text(v) -> str:
+    return fmt_hhmm(parse_hhmm(v)) if not isinstance(v, str) else v
 
 
 def _plain(v):
     if isinstance(v, np.generic):
         return v.item()
     return v
+
+
+def explain(req: dict) -> dict:
+    """Candidates of one ant decision (docs 12.8): state at the start of iteration k."""
+    from antroute.solvers.aco import aco_params
+    from antroute.solvers.explain import colony_state, explain_step
+
+    problem, inst = build_problem(req)
+    planner = problem.with_events(problem.start_time)
+    sspec = req["solver"]
+    method = sspec["method"]
+    if method in ("random", "greedy"):
+        raise InputError("explain needs an ACS method")
+    override = {k: v for k, v in (sspec.get("override") or {}).items() if v is not None}
+    try:
+        params = aco_params(get_cfg(), method, override)
+    except ValueError as e:
+        raise InputError(str(e)) from e
+    params["time_limit_s"] = min(float(params["time_limit_s"]), API_TIME_LIMIT_S)
+    k = int(req["iteration"])
+    if k > int(params["iterations"]):
+        raise InputError(f"iteration {k} > iterations of the run ({params['iterations']})")
+    prefix = [int(j) for j in req.get("prefix") or []]
+    bad = [j for j in prefix if not 1 <= j <= inst.n]
+    if bad:
+        raise InputError(f"unknown venue nodes in prefix: {bad}")
+
+    state = colony_state(planner, params, int(sspec["seed"]), k)
+    try:
+        out = explain_step(state, params, prefix)
+    except ValueError as e:
+        raise InputError(str(e)) from e
+
+    def label(j: int) -> str:
+        return "start" if j == 0 else venue_label(inst.categories[inst.cat[j]], j)
+
+    nxt = req.get("next")
+    cands = []
+    for r in out["candidates"]:
+        j = r["node"]
+        cands.append({**{k2: (round(v, 6) if isinstance(v, float) else v) for k2, v in r.items()},
+                      "label": label(j), "category": inst.categories[inst.cat[j]],
+                      "chosen": nxt is not None and j == int(nxt)})
+    return {"iteration": k, "step": len(prefix) + 1, "current_node": out["current_node"],
+            "current_label": label(out["current_node"]),
+            "current_time": round(out["current_time"], 3),
+            "current_hhmm": fmt_hhmm(out["current_time"]), "q0": out["q0"], "beta": out["beta"],
+            "gamma": out["gamma"], "tau0": out["tau0"], "total_weight": out["total_weight"],
+            "ends_route": out["ends_route"], "candidates": cands}
+
+
+# ------------------------------------------------------------------ comparison and CP-SAT (F5)
+
+def compare_requests(req: dict) -> list[dict]:
+    """One /solve request per (method, seed); the API runs them in parallel in the pool."""
+    out = []
+    for method in req["methods"]:
+        for k in range(int(req["seeds"])):
+            out.append({"instance": req["instance"], "problem": req["problem"],
+                        "solver": {"method": method, "seed": int(req["seed"]) + k,
+                                   "override": req.get("override") or {}, "record": "none"}})
+    return out
+
+
+def compare_summary(req: dict, runs: list[dict], results: list[dict]) -> dict:
+    """Statistics per method over the seeds; the route shown is the one of the first seed."""
+    by_method: dict[str, list[dict]] = {}
+    for r, res in zip(runs, results, strict=True):
+        by_method.setdefault(r["solver"]["method"], []).append(res)
+    rows = []
+    for method in req["methods"]:
+        rs = by_method[method]
+        profits = np.array([x["summary"]["profit"] for x in rs])
+        rows.append({
+            "method": method, "runs": len(rs),
+            "profit_mean": round(float(profits.mean()), 6),
+            "profit_min": round(float(profits.min()), 6),
+            "profit_max": round(float(profits.max()), 6),
+            "avg_crowd": round(float(np.mean([x["summary"]["avg_crowd"] for x in rs])), 4),
+            "peak_visits": round(float(np.mean([x["summary"]["peak_visits"] for x in rs])), 3),
+            "n_visits": round(float(np.mean([x["summary"]["n_visits"] for x in rs])), 3),
+            "time_s": round(float(np.mean([x["summary"]["time_s"] for x in rs])), 4),
+            "feasible_share": round(float(np.mean([x["summary"]["feasible"] for x in rs])), 4),
+            "visits": rs[0]["visits"], "summary": rs[0]["summary"],
+        })
+    best = max(r["profit_mean"] for r in rows)
+    for r in rows:
+        r["gap_pct"] = round((best - r["profit_mean"]) / best * 100, 4) if best > 0 else 0.0
+    first = results[0]
+    return {"instance_id": first["instance_id"], "start": first["start"],
+            "seeds": int(req["seeds"]), "best_profit": round(best, 6),
+            "best_known": round(max(x["summary"]["profit"] for x in results), 6), "results": rows}
+
+
+EXACT_MAX_N = 30
+
+
+def exact_check(req: dict) -> None:
+    """Fast checks before a CP-SAT job is queued (InputError -> HTTP 422)."""
+    n = int(req["instance"]["n"])
+    if n > EXACT_MAX_N:
+        raise InputError(f"CP-SAT is limited to N <= {EXACT_MAX_N} venues (N = {n})")
+    events = ((req["problem"].get("scenario") or {}).get("events")) or []
+    start = parse_hhmm(req["problem"]["start_time"])
+    for e in events:
+        known = e.get("announced") is None or parse_hhmm(e["announced"]) <= start
+        if e["type"] == "traffic" and known:
+            raise InputError("the CP-SAT model does not support traffic events")
+
+
+def exact(req: dict) -> dict:
+    """Exact reference (CP-SAT, docs 8.4, D10) vs ACS-LS on the morning plan.
+
+    CP-SAT gets the ACS-LS route as a hint, like in E1. Both routes are scored again with
+    evaluate_route: on the planner problem for the gap and on the ground truth for the visits.
+    """
+    import time
+
+    from antroute.model.evaluate import evaluate_route
+    from antroute.solvers.aco import acs
+    from antroute.solvers.exact import cpsat
+
+    t_start = time.perf_counter()
+    exact_check(req)
+    problem, inst = build_problem(req)
+    planner = problem.with_events(problem.start_time)
+    truth = problem.with_events(None)
+    sspec = {**req["solver"], "method": "acs_ls"}
+    params = _acs_params(sspec)
+    a = acs(planner, params, seed=int(sspec["seed"]))
+    try:
+        c = cpsat(planner, time_limit=float(req["time_limit_s"]), workers=int(req.get("workers", 4)),
+                  hint=list(a.route))
+    except ValueError as e:
+        raise InputError(str(e)) from e
+    cp_profit = evaluate_route(planner, c.route).profit
+    acs_profit = evaluate_route(planner, a.route).profit
+    bound = float(c.info.get("bound", cp_profit))
+    n_truth = len(problem.scenario.known(None)) if problem.scenario else 0
+    n_planner = len(problem.scenario.known(problem.start_time)) if problem.scenario else 0
+    unknown = n_truth - n_planner
+    best = max(cp_profit, acs_profit)
+    return {
+        "instance_id": _run_instance_id(req, problem, inst),
+        "cpsat_status": str(c.info.get("status", "?")),
+        "objective": round(float(c.info.get("objective", cp_profit)), 6),
+        "bound": round(bound, 6),
+        "feasible_continuous": bool(c.info.get("feasible_continuous", True)),
+        "cpsat_profit": round(cp_profit, 6), "acs_profit": round(acs_profit, 6),
+        "gap_pct": round((best - acs_profit) / best * 100, 4) if best > 0 else 0.0,
+        "bound_gap_pct": round((bound - acs_profit) / bound * 100, 4) if bound > 0 else 0.0,
+        "cpsat_time_s": round(float(c.time_s), 3), "acs_time_s": round(float(a.time_s), 3),
+        "cpsat": route_payload(truth, inst, c.route, planner_profit=cp_profit, time_s=c.time_s,
+                               iterations=0, unknown=unknown),
+        "acs": route_payload(truth, inst, a.route, planner_profit=acs_profit, time_s=a.time_s,
+                             iterations=a.iterations, unknown=unknown),
+        "total_s": round(time.perf_counter() - t_start, 3),
+    }
 
 
 @lru_cache(maxsize=1)
@@ -355,5 +711,7 @@ def warmup() -> None:
         solve({**req, "solver": {**req["solver"], "method": m, "record": "none"}})
 
 
-__all__ = ["DataMissing", "InputError", "ROOT", "build_problem", "data_available", "init_worker",
-           "instance_payload", "meta_payload", "solve"]
+__all__ = ["DataMissing", "InputError", "ROOT", "build_problem", "compare_requests",
+           "compare_summary", "crowd_timeline", "data_available", "day", "exact", "exact_check",
+           "explain", "init_worker", "instance_payload", "meta_payload", "route_payload",
+           "scenario_parse", "solve"]

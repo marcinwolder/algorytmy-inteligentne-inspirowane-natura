@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import type { AcoOverride, DayType, MetaResponse, Method } from "../api/types";
+import type { AcoOverride, DayType, MetaResponse, Method, Venue } from "../api/types";
 import { num } from "../lib/format";
 import { isAcs, methodLabel, personaLabel, startLabel } from "../lib/labels";
 import { usePlan } from "../store/plan";
+import { EventsEditor } from "./EventsEditor";
 
 interface Props {
   meta: MetaResponse;
+  venues: Venue[];
   instanceError: string | null;
   busy: boolean;
   onSolve: () => void;
@@ -13,8 +15,8 @@ interface Props {
 
 const CUSTOM = "__custom";
 
-export function SettingsPanel({ meta, instanceError, busy, onSolve }: Props) {
-  const { instance, problem, solver, pickingStart } = usePlan();
+export function SettingsPanel({ meta, venues, instanceError, busy, onSolve }: Props) {
+  const { instance, problem, solver, pickingStart, placing, events } = usePlan();
   const { setInstance, setProblem, setSolver, setPickingStart, reset } = usePlan();
 
   const startValue = typeof instance.start === "string" ? instance.start : "custom";
@@ -147,6 +149,10 @@ export function SettingsPanel({ meta, instanceError, busy, onSolve }: Props) {
         <p className="text-[11px] text-stone-400">λ = 0: tłok bez znaczenia; λ = 1: miejsce w szczycie nie daje zysku.</p>
       </Section>
 
+      <Section title={`Zdarzenia${events.length ? ` (${events.length})` : ""}`}>
+        <EventsEditor venues={venues} />
+      </Section>
+
       <Section title="Instancja">
         <div className="grid grid-cols-2 gap-2">
           <Field label="Liczba miejsc N">
@@ -223,7 +229,7 @@ export function SettingsPanel({ meta, instanceError, busy, onSolve }: Props) {
       <div className="space-y-2">
         <button
           type="submit"
-          disabled={busy || pickingStart}
+          disabled={busy || pickingStart || placing !== null}
           className="w-full rounded bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-stone-400"
         >
           {busy ? "Liczę trasę…" : "Zaplanuj trasę"}

@@ -16,7 +16,11 @@ TS = ROOT / "web" / "src" / "api" / "types.ts"
 MODELS = ["InstanceSpec", "InstanceRequest", "EventSpec", "ScenarioSpec", "ProblemSpec",
           "AcoOverride", "SolverSpec", "SolveRequest", "Venue", "StartPoint", "InstanceResponse",
           "Visit", "RouteSummary", "LocalSearchStep", "TraceFrame", "Trace", "SolveResponse",
-          "Category", "Limits", "MetaResponse"]
+          "Category", "Limits", "MetaResponse", "ExplainRequest", "ExplainCandidate",
+          "ExplainResponse", "DayRequest", "ScenarioParseRequest", "ScenarioParseResponse",
+          "DayEvent", "DayPlan", "DayRoute", "CrowdTimeline", "DayResponse",
+          "CompareRequest", "CompareResult", "CompareResponse", "ExactRequest", "ExactResult",
+          "JobStatus"]
 
 pytestmark = pytest.mark.skipif(not TS.exists(), reason="web/ is not in the repository")
 

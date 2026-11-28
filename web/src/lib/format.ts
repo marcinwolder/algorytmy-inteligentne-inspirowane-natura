@@ -10,6 +10,18 @@ export function hhmm(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
+/** Minutes -> "HH:MM" without wrapping at 24 h (event windows may end after midnight). */
+export function clock(minutes: number): string {
+  const m = Math.round(minutes);
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+
+/** "H:MM" or "HH:MM" -> "HH:MM". */
+export function padHhmm(value: string): string {
+  const [h, m] = value.split(":");
+  return `${h.padStart(2, "0")}:${(m ?? "00").padStart(2, "0")}`;
+}
+
 /** "HH:MM" -> minutes from midnight. */
 export function parseHhmm(value: string): number {
   const [h, m] = value.split(":").map(Number);
