@@ -147,7 +147,7 @@ export function ColonyMap(p: Props) {
 
 function ColonyLegend({ binLabel }: { binLabel: string }) {
   return (
-    <div className="absolute bottom-6 left-3 space-y-1 rounded bg-white/90 px-2 py-1.5 text-xs shadow">
+    <div className="absolute bottom-6 left-3 z-10 space-y-1 rounded bg-white/90 px-2 py-1.5 text-xs shadow">
       <LegendLine color="rgb(28,25,23)" width={3} label="najlepsza trasa do tej pory" />
       <LegendLine color="rgba(217,119,6,0.85)" width={5} label="feromon τ (grubość = siła)" />
       <LegendLine color="rgba(87,83,78,0.5)" width={1.5} label="trasy mrówek w tej iteracji" />

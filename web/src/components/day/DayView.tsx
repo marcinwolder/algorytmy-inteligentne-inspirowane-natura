@@ -110,7 +110,7 @@ function Day({ meta, day, solved }: { meta: MetaResponse; day: DayResponse; solv
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-[260px] flex-[3]">
         <DayMap inst={inst.data} day={day} t={t} truth={truth} />
-        <label className="absolute right-12 top-3 flex items-center gap-1.5 rounded bg-white/90 px-2 py-1 text-xs shadow">
+        <label className="absolute right-12 top-3 z-10 flex items-center gap-1.5 rounded bg-white/90 px-2 py-1 text-xs shadow">
           <input type="checkbox" checked={truth} onChange={(e) => setTruth(e.target.checked)} />
           pokaż zdarzenia przed ogłoszeniem
         </label>
@@ -203,7 +203,7 @@ function Day({ meta, day, solved }: { meta: MetaResponse; day: DayResponse; solv
 function AnnouncementBanner({ day, plan, onClose, onReplay }: { day: DayResponse; plan: DayPlan; onClose: () => void; onReplay: () => void }) {
   const evs = eventsAnnouncedAt(day.events, plan.t);
   return (
-    <div className="absolute left-1/2 top-3 w-[min(36rem,90%)] -translate-x-1/2 rounded border border-purple-300 bg-white px-3 py-2 text-sm shadow-lg">
+    <div className="absolute left-1/2 top-3 z-10 w-[min(36rem,90%)] -translate-x-1/2 rounded border border-purple-300 bg-white px-3 py-2 text-sm shadow-lg">
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="font-medium text-purple-800">{plan.t_hhmm}: ogłoszono zdarzenie</div>

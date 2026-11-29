@@ -89,7 +89,7 @@ function Colony({ meta, result, solved }: { meta: MetaResponse; result: SolveRes
           showBeforeLs={showBeforeLs && !!frame.ls}
           explain={step !== null ? explain : null}
         />
-        <div className="absolute right-12 top-3 space-y-1 rounded bg-white/90 px-2 py-1.5 text-xs shadow">
+        <div className="absolute right-12 top-3 z-10 space-y-1 rounded bg-white/90 px-2 py-1.5 text-xs shadow">
           <Toggle on={showEdges} set={setShowEdges} label="feromon τ" />
           <Toggle on={showAnts} set={setShowAnts} label="trasy mrówek" />
           <Toggle

@@ -134,7 +134,7 @@ export function MapView(props: Props) {
   return (
     <DeckMap layers={layers} onClick={onClick} getCursor={getCursor} getTooltip={tooltip} fitTo={fitTo}>
       {banner && (
-        <div className="absolute left-1/2 top-3 -translate-x-1/2 rounded bg-blue-600 px-3 py-1 text-sm text-white shadow">
+        <div className="absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded bg-blue-600 px-3 py-1 text-sm text-white shadow">
           {banner}
         </div>
       )}
@@ -188,7 +188,7 @@ export function startLayer(start: StartPoint) {
 
 function CrowdLegend() {
   return (
-    <div className="absolute bottom-6 left-3 rounded bg-white/90 px-2 py-1 text-xs shadow">
+    <div className="absolute bottom-6 left-3 z-10 rounded bg-white/90 px-2 py-1 text-xs shadow">
       <div className="mb-1 font-medium">Tłok w chwili przybycia</div>
       <div
         className="h-2 w-40 rounded"

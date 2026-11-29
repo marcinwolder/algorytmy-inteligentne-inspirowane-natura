@@ -122,7 +122,7 @@ export function DayMap({ inst, day, t, truth }: Props) {
 
   return (
     <DeckMap layers={layers} getTooltip={getTooltip} fitTo={fitTo}>
-      <div className="absolute bottom-6 left-3 space-y-1 rounded bg-white/90 px-2 py-1.5 text-xs shadow">
+      <div className="absolute bottom-6 left-3 z-10 space-y-1 rounded bg-white/90 px-2 py-1.5 text-xs shadow">
         <div className="flex items-center gap-2">
           <span className="inline-block h-3 w-3 rounded-full border-2 border-white bg-blue-600 shadow" /> użytkownik
         </div>
