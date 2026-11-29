@@ -21,6 +21,19 @@ data:
     Bar: 60
   smoothing_window_h: 3
   closed_threshold: 0.05          # P_c(t) < 0.05 -> closed
+  opening_hours_enabled: false    # H: false = model z raportu (próg P_c < 0,05); API włącza true
+  opening_hours:                  # H: godziny dnia roboczego; zamknięcie <= otwarcie = po północy
+    Breakfast Spot: ["07:00", "14:00"]
+    Coffee Shop: ["07:00", "20:00"]
+    Bakery: ["07:00", "19:00"]
+    Museum: ["10:00", "17:30"]
+    Art Museum: ["10:00", "17:30"]
+    Park: ["06:00", "01:00"]
+    Clothing Store: ["10:00", "21:00"]
+    American Restaurant: ["11:00", "23:00"]
+    Movie Theater: ["10:00", "01:00"]
+    Mexican Restaurant: ["11:00", "23:00"]
+    Bar: ["16:00", "04:00"]
   min_venue_checkins: 10
   profile_min_checkins: 100       # D5: fallback below this count per (category, day type)
   profile_fallback_groups:        # D5: merged profile for small categories

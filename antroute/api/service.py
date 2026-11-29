@@ -56,7 +56,9 @@ def data_available() -> bool:
 
 @lru_cache(maxsize=1)
 def get_cfg() -> dict:
-    return load_config(override={"paths": {"processed": str(data_dir())}})
+    hours = os.environ.get("ANTROUTE_OPENING_HOURS", "1") == "1"
+    return load_config(override={"paths": {"processed": str(data_dir())},
+                                 "data": {"opening_hours_enabled": hours}})
 
 
 def _require_data() -> None:

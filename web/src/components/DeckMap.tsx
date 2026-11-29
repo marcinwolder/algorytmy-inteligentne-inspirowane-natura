@@ -1,4 +1,4 @@
-import type { PickingInfo } from "@deck.gl/core";
+import type { LayersList, PickingInfo } from "@deck.gl/core";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import maplibregl from "maplibre-gl";
 import { type ReactNode, useEffect, useRef } from "react";
@@ -18,7 +18,7 @@ export interface Tooltip {
 }
 
 interface Props {
-  layers: unknown[];
+  layers: LayersList;
   onClick?: (info: PickingInfo) => void;
   getCursor?: (s: { isHovering: boolean }) => string;
   getTooltip?: (info: PickingInfo) => Tooltip | null;
@@ -56,7 +56,7 @@ export function DeckMap({ layers, onClick, getCursor, getTooltip, fitTo, childre
 
   useEffect(() => {
     overlay.current?.setProps({
-      layers: layers.filter(Boolean),
+      layers,
       onClick,
       getCursor: getCursor ?? (({ isHovering }: { isHovering: boolean }) => (isHovering ? "pointer" : "grab")),
       getTooltip,

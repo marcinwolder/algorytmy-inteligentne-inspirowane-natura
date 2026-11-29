@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: deploy/Dockerfile
     ports:
-      - "8000:8000"
+      - "8007:8000"
     environment:
       ANTROUTE_API_WORKERS: "2"
       ANTROUTE_API_TIMEOUT: "30"

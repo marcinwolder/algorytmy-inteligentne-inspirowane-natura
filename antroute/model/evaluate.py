@@ -82,6 +82,30 @@ def travel_time(T, traffic, tmask, i, j, t):
     return T[i, j] * f
 
 
+DAY = 1440.0
+
+
+@njit(cache=True)
+def in_opening_hours(prof, c, a, b):
+    """True when the stay [a, b] lies inside the opening hours of category c (package H).
+
+    The hours are columns 24 and 25 of ``prof`` (open, close in minutes; close > 1440 = after
+    midnight), added by Problem.build when data.opening_hours_enabled is true. Without these
+    columns, or with hours covering 24 h, the venue is always open.
+    """
+    if prof.shape[1] < 26:
+        return True
+    o = prof[c, 24]
+    cl = prof[c, 25]
+    if cl - o >= DAY:
+        return True
+    d = np.floor(a / DAY)
+    for k in range(2):
+        shift = DAY * (d - 1.0 + k)
+        if o + shift <= a and b <= cl + shift:
+            return True
+    return False
+
 @njit(cache=True)
 def is_open(prof, cat, closure, anchor, thr, j, a, b):
     """True when venue j is open during the whole stay [a, b] (D3: exact for a piecewise-linear P).
@@ -90,6 +114,8 @@ def is_open(prof, cat, closure, anchor, thr, j, a, b):
     A closure event blocks the venue when its window overlaps the stay.
     """
     c = cat[j]
+    if not in_opening_hours(prof, c, a, b):
+        return False
     if profile_value(prof, c, a, anchor) < thr or profile_value(prof, c, b, anchor) < thr:
         return False
     k = int(np.ceil((a - anchor) / 60.0))
