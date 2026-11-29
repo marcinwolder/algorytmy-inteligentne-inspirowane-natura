@@ -60,6 +60,7 @@ export function EventsEditor({ venues }: Props) {
           <button
             key={t}
             type="button"
+            data-picker
             onClick={() => setPlacing(placing === t ? null : t)}
             className={`rounded border px-1 py-1 text-[11px] leading-tight ${placing === t ? "border-blue-600 bg-blue-50 text-blue-700" : "border-stone-300 bg-white hover:bg-stone-100"}`}
             title={t === "traffic" ? "Kliknij środek obszaru na mapie" : "Kliknij miejsce na mapie"}
@@ -68,7 +69,9 @@ export function EventsEditor({ venues }: Props) {
           </button>
         ))}
       </div>
-      {placing && <p className="text-[11px] text-blue-700">Kliknij na mapie… (ponowny klik w przycisk anuluje)</p>}
+      {placing && (
+        <p className="text-[11px] text-blue-700">Kliknij na mapie… (Esc albo kliknięcie w panelu anuluje)</p>
+      )}
 
       {events.length === 0 && !placing && (
         <p className="text-[11px] text-stone-500">

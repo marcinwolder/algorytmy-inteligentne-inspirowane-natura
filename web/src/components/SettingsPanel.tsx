@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import type { AcoOverride, DayType, MetaResponse, Method, Venue } from "../api/types";
 import { num } from "../lib/format";
 import { isAcs, methodLabel, personaLabel, startLabel } from "../lib/labels";
@@ -17,7 +17,21 @@ const CUSTOM = "__custom";
 
 export function SettingsPanel({ meta, venues, instanceError, busy, onSolve }: Props) {
   const { instance, problem, solver, pickingStart, placing, events } = usePlan();
-  const { setInstance, setProblem, setSolver, setPickingStart, reset } = usePlan();
+  const { setInstance, setProblem, setSolver, setPickingStart, setPlacing, reset } = usePlan();
+  const picking = pickingStart || placing !== null;
+
+  // Esc cancels choosing a point on the map
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPickingStart(false);
+        setPlacing(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picking, setPickingStart, setPlacing]);
 
   const startValue = typeof instance.start === "string" ? instance.start : "custom";
   const personaValue = typeof problem.persona === "string" ? problem.persona : CUSTOM;
@@ -34,6 +48,14 @@ export function SettingsPanel({ meta, venues, instanceError, busy, onSolve }: Pr
   return (
     <form
       className="space-y-5"
+      // a click on any other control of the panel cancels choosing a point on the map; the buttons
+      // that start choosing (data-picker) toggle it themselves
+      onPointerDownCapture={(e) => {
+        if (picking && !(e.target as HTMLElement).closest("[data-picker]")) {
+          setPickingStart(false);
+          setPlacing(null);
+        }
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         onSolve();
@@ -56,6 +78,7 @@ export function SettingsPanel({ meta, venues, instanceError, busy, onSolve }: Pr
         </Field>
         <button
           type="button"
+          data-picker
           onClick={() => setPickingStart(!pickingStart)}
           className={`w-full rounded border px-2 py-1 text-sm ${pickingStart ? "border-blue-600 bg-blue-50 text-blue-700" : "border-stone-300 hover:bg-stone-100"}`}
         >
@@ -117,19 +140,19 @@ export function SettingsPanel({ meta, venues, instanceError, busy, onSolve }: Pr
               const w = weights[c.name] ?? 0;
               return (
                 <label key={c.name} className="flex items-center gap-2 text-xs">
-                  <span className="w-32 truncate" title={c.name}>
+                  <span className="w-28 shrink-0 truncate" title={c.name}>
                     {c.name}
                   </span>
                   <input
                     type="range"
-                    className="flex-1"
+                    className="min-w-0 flex-1"
                     min={0}
                     max={1}
                     step={0.1}
                     value={w}
                     onChange={(e) => setProblem({ persona: { ...weights, [c.name]: Number(e.target.value) } })}
                   />
-                  <span className="w-6 text-right tabular-nums">{num(w, 1)}</span>
+                  <span className="w-7 shrink-0 text-right tabular-nums">{num(w, 1)}</span>
                 </label>
               );
             })}
@@ -229,7 +252,7 @@ export function SettingsPanel({ meta, venues, instanceError, busy, onSolve }: Pr
       <div className="space-y-2">
         <button
           type="submit"
-          disabled={busy || pickingStart || placing !== null}
+          disabled={busy}
           className="w-full rounded bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-stone-400"
         >
           {busy ? "Liczę trasę…" : "Zaplanuj trasę"}
