@@ -88,6 +88,9 @@ class Problem:
         scenario = scenario.resolve(instance) if scenario is not None else Scenario()
         day_type = day_type or scenario.day_type
         prof = instance.profiles[:, DAY_TYPES.index(day_type), :].copy()
+        if dcfg.get("opening_hours_enabled"):
+            prof = np.hstack([prof, hours_columns(instance.categories,
+                                                  dcfg.get("opening_hours", {}))])
         base = np.zeros(instance.n + 1)
         base[1:] = u[instance.cat[1:]] * instance.w[1:]
         allowed = base > 0
@@ -104,3 +107,19 @@ class Problem:
                 kc_used=np.zeros(len(instance.categories), dtype=np.int64), u=u,
                 scenario=scenario)
         return p.with_events(known_at)
+
+
+def hours_columns(categories: list[str], table: dict) -> np.ndarray:
+    """(n_cat, 2) opening and closing minutes (package H); 24 h for a category not in ``table``.
+
+    A closing time at or before the opening time is on the next day (Bar 16:00-04:00 ->
+    960-1680).
+    """
+    from antroute.config import parse_hhmm
+
+    out = np.tile([0.0, 1440.0], (len(categories), 1))
+    for i, c in enumerate(categories):
+        if c in table:
+            o, cl = (parse_hhmm(x) for x in table[c])
+            out[i] = (o, cl + 1440.0 if cl <= o else cl)
+    return out

@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* deck.gl tooltip */
+.deck-tooltip {
+  font-size: 12px !important;
+  line-height: 1.4;
+  white-space: pre-line;
+  border-radius: 4px;
+}

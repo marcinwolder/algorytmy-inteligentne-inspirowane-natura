@@ -36,6 +36,7 @@ from antroute.solvers.kernels import (
     run_ants,
     seed_rng,
 )
+from antroute.solvers.iteration import IterationTrace
 from antroute.solvers.result import SolverResult
 
 VARIANTS = {
@@ -105,12 +106,17 @@ def acs(problem, aco: dict, seed: int = 0, iterations: int | None = None,
         time_limit: float | None = None, tau: np.ndarray | None = None,
         phi_ants: np.ndarray | None = None,
         on_iteration: Callable[[int, SolverResult, np.ndarray, np.ndarray], None] | None = None,
+        trace: Callable[[IterationTrace], None] | None = None, stop_at: int | None = None,
         ) -> SolverResult:
     """Run ACS on ``problem`` (the problem as the planner sees it).
 
     ``aco`` is the ``aco`` config section (+ ``bin_minutes``, ``horizon_minutes`` and optional
     ``solver_lam``). ``tau``/``phi_ants`` give a warm start (docs 4.5); ``tau`` is then smoothed
     with kappa towards the new tau0.
+
+    ``trace`` (UI, docs 12.8) gets an :class:`IterationTrace` after every iteration; it must not
+    change the arrays. ``stop_at`` stops the run after that iteration (used by ``explain``).
+    Neither changes the random stream, so a run with and without them gives the same route.
     """
     t_start = time.perf_counter()
     iterations = aco["iterations"] if iterations is None else iterations
@@ -145,10 +151,12 @@ def acs(problem, aco: dict, seed: int = 0, iterations: int | None = None,
         routes, lens, profits = run_ants(P, tau, phi_ev, phi_ants, prm, int(aco["m"]))
         a = int(np.argmax(profits))
         it_r, it_p = routes[a, :lens[a]].copy(), float(profits[a])
+        it_before = it_r
         if aco.get("local_search") and tuple(it_r) not in ls_done:
             ls_done.add(tuple(it_r))
             it_r, it_p = local_search(P, it_r, 50)
-        if it_p > best_p + 1e-12:
+        improved = it_p > best_p + 1e-12
+        if improved:
             best_r, best_p = it_r, float(it_p)
         global_update(P, tau, best_r, best_p, aco["rho"])
         phi_ants *= 1.0 - aco["rho_phi"]
@@ -156,6 +164,14 @@ def acs(problem, aco: dict, seed: int = 0, iterations: int | None = None,
         if on_iteration is not None:
             snap = SolverResult(route=best_r.tolist(), profit=best_p, method="acs", iterations=it)
             on_iteration(it, snap, tau, phi_ev + phi_ants)
+        if trace is not None:
+            trace(IterationTrace(it=it, routes=routes, lens=lens, profits=profits,
+                                 it_before_ls=it_before, it_route=np.asarray(it_r),
+                                 it_profit=float(it_p), best_route=best_r, best_profit=best_p,
+                                 improved=bool(improved), tau=tau, tau0=tau0, phi_ev=phi_ev,
+                                 phi_ants=phi_ants))
+        if stop_at is not None and it >= stop_at:
+            break
         if time.perf_counter() - t_start > time_limit:
             break
     return SolverResult(route=best_r.tolist(), profit=best_p, method="acs",
